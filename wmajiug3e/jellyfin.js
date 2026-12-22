@@ -526,63 +526,39 @@
     return tmdbPosterInflight[url];
   }
 
-  function storedUserId() {
-    return storageStr('UserId', '');
-  }
-
-  function storedUserLabel() {
-    return storageStr('UserLabel', '');
-  }
-
-  function invalidateUserCache() {
-    cachedUserId = '';
-    cachedAutoUserName = '';
-    clearApiCache();
-    clearTmdbMetaCache();
-    libraryIndex.loadedAt = 0;
-    libraryIndexInflight = null;
-    hubDataInflight = null;
+  function getUserProp(user, prop) {
+    if (!user || typeof user !== 'object') return undefined;
+    if (user[prop] !== undefined) return user[prop];
+    var camel = prop.charAt(0).toLowerCase() + prop.slice(1);
+    return user[camel];
   }
 
   function fetchUsers() {
-    return jfHttp('/Users').then(function (users) {
-      if (!Array.isArray(users) || !users.length) throw new Error('No Jellyfin users');
+    return jfHttp('/Users').then(function (data) {
+      var users = Array.isArray(data) ? data : (data && Array.isArray(data.Items) ? data.Items : []);
+      if (!users.length) throw new Error('No Jellyfin users');
       return users;
     });
   }
 
   function defaultUserFromList(users) {
     if (!users || !users.length) return null;
-    var i;
-    for (i = 0; i < users.length; i++) {
-      if (users[i] && users[i].EnableAutoLogin) return users[i];
+    for (var i = 0; i < users.length; i++) {
+      if (getUserProp(users[i], 'EnableAutoLogin')) return users[i];
     }
     return users
       .slice()
       .sort(function (a, b) {
-        return String(a.Name || '').localeCompare(String(b.Name || ''), undefined, {
-          sensitivity: 'base',
-        });
+        var nameA = String(getUserProp(a, 'Name') || '');
+        var nameB = String(getUserProp(b, 'Name') || '');
+        return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
       })[0];
   }
 
   function rememberAutoUser(user) {
     if (!user) return;
-    cachedAutoUserName = String(user.Name || '');
-    if (!storedUserId()) cachedUserId = String(user.Id || '');
-  }
-
-  function prefetchAutoUser() {
-    if (storedUserId()) return;
-    fetchUsers()
-      .then(function (users) {
-        rememberAutoUser(defaultUserFromList(users));
-        try {
-          Lampa.Settings.update();
-        } catch (e) { }
-        syncUserInfoField();
-      })
-      .catch(function () { });
+    cachedAutoUserName = String(getUserProp(user, 'Name') || '');
+    if (!storedUserId()) cachedUserId = String(getUserProp(user, 'Id') || '');
   }
 
   function resolveUserId() {
@@ -594,43 +570,41 @@
     if (cachedUserId) return Promise.resolve(cachedUserId);
     return fetchUsers().then(function (users) {
       var user = defaultUserFromList(users);
-      if (!user || !user.Id) throw new Error('Invalid Jellyfin user id');
+      var id = getUserProp(user, 'Id');
+      if (!user || !id) throw new Error('Invalid Jellyfin user id');
       rememberAutoUser(user);
       return cachedUserId;
     });
   }
 
-  function currentUserLabel() {
-    var label = storedUserLabel();
-    if (label) return label;
-    if (cachedAutoUserName) return cachedAutoUserName;
-    return Lampa.Lang.translate('jellyfin_user_auto');
-  }
-
   function autoUserPickTitle(users) {
     var user = defaultUserFromList(users);
     var title = Lampa.Lang.translate('jellyfin_user_auto');
-    if (user && user.Name) title += ' — ' + user.Name;
+    var name = getUserProp(user, 'Name');
+    if (name) title += ' — ' + name;
     return title;
-  }
-
-  function syncUserInfoField() {
-    var $descr = $('[data-name="' + STORAGE_PREFIX + 'PickUser"] .settings-param__descr');
-    if ($descr.length) $descr.text(currentUserLabel());
   }
 
   function pickUserFromList(onDone) {
     var ctl = enabledControllerName('settings');
     fetchUsers()
       .then(function (users) {
-        var items = users.map(function (user) {
-          return { title: user.Name || user.Id, userId: String(user.Id || '') };
-        });
+        var items = users
+          .map(function (user) {
+            var uId = String(getUserProp(user, 'Id') || '');
+            var uName = String(getUserProp(user, 'Name') || uId || 'Пользователь');
+            return { title: uName, userId: uId };
+          })
+          .filter(function (item) {
+            return item.userId !== '';
+          });
+
         rememberAutoUser(defaultUserFromList(users));
         items.unshift({
           title: autoUserPickTitle(users),
           userId: '',
         });
+
         Lampa.Select.show({
           title: Lampa.Lang.translate('jellyfin_user_pick'),
           items: items,
@@ -660,6 +634,49 @@
       .catch(function () {
         Lampa.Bell.push({ text: Lampa.Lang.translate('jellyfin_auth_fail') });
       });
+  }
+
+  function storedUserId() {
+    return storageStr('UserId', '');
+  }
+
+  function storedUserLabel() {
+    return storageStr('UserLabel', '');
+  }
+
+  function invalidateUserCache() {
+    cachedUserId = '';
+    cachedAutoUserName = '';
+    clearApiCache();
+    clearTmdbMetaCache();
+    libraryIndex.loadedAt = 0;
+    libraryIndexInflight = null;
+    hubDataInflight = null;
+  }
+
+  function prefetchAutoUser() {
+    if (storedUserId()) return;
+    fetchUsers()
+      .then(function (users) {
+        rememberAutoUser(defaultUserFromList(users));
+        try {
+          Lampa.Settings.update();
+        } catch (e) { }
+        syncUserInfoField();
+      })
+      .catch(function () { });
+  }
+
+  function currentUserLabel() {
+    var label = storedUserLabel();
+    if (label) return label;
+    if (cachedAutoUserName) return cachedAutoUserName;
+    return Lampa.Lang.translate('jellyfin_user_auto');
+  }
+
+  function syncUserInfoField() {
+    var $descr = $('[data-name="' + STORAGE_PREFIX + 'PickUser"] .settings-param__descr');
+    if ($descr.length) $descr.text(currentUserLabel());
   }
 
   function posterUrl(item) {
