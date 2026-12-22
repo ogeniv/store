@@ -340,19 +340,23 @@
 
     var p = String(path || '');
     var url = base + (p.charAt(0) === '/' ? p : '/' + p);
-    var sep = url.indexOf('?') >= 0 ? '&' : '?';
-    if (url.indexOf('api_key=') < 0) url += sep + 'api_key=' + encodeURIComponent(key);
 
     var timeout = typeof opts.timeout === 'number' ? opts.timeout : HTTP_TIMEOUT_MS;
     var dataType = opts.dataType || 'json';
     var method = (opts.method || 'GET').toUpperCase();
-    var postData = method === 'POST' && opts.jsonBody === undefined ? opts.data : undefined;
-    var net = network();
-    var useJsonAjax = opts.jsonBody !== undefined || method === 'DELETE';
-    var useCache = method === 'GET' && !useJsonAjax && opts.cache !== false;
+    var useCache = method === 'GET' && opts.jsonBody === undefined && opts.cache !== false;
     var cached = useCache ? readApiCache(url) : null;
     if (cached !== null) return Promise.resolve(cached);
     if (useCache && apiInflight[apiCacheKey(url)]) return apiInflight[apiCacheKey(url)];
+
+    var authHeader =
+      'MediaBrowser Client="Lampa", Device="Lampa", DeviceId="' +
+      getDeviceId() +
+      '", Version="' +
+      MANIFEST.version +
+      '", Token="' +
+      key +
+      '"';
 
     var request = new Promise(function (resolve, reject) {
       function ok(raw) {
@@ -372,27 +376,25 @@
         reject(new Error(msg));
       }
 
-      if (useJsonAjax) {
-        $.ajax({
-          url: url,
-          type: method,
-          timeout: timeout,
-          dataType: dataType === 'text' ? 'text' : 'json',
-          contentType: opts.jsonBody !== undefined ? 'application/json' : undefined,
-          data: opts.jsonBody !== undefined ? JSON.stringify(opts.jsonBody) : undefined,
-        })
-          .done(ok)
-          .fail(fail);
-        return;
+      var ajaxOpts = {
+        url: url,
+        type: method,
+        timeout: timeout,
+        dataType: dataType === 'text' ? 'text' : 'json',
+        headers: {
+          'Authorization': authHeader,
+          'X-Emby-Token': key
+        }
+      };
+
+      if (opts.jsonBody !== undefined) {
+        ajaxOpts.contentType = 'application/json';
+        ajaxOpts.data = JSON.stringify(opts.jsonBody);
+      } else if (method === 'POST' && opts.data !== undefined) {
+        ajaxOpts.data = opts.data;
       }
 
-      if (!net) {
-        Lampa.Network.silent(url, ok, fail, postData, { timeout: timeout, dataType: dataType });
-        return;
-      }
-
-      net.timeout(timeout);
-      net.silent(url, ok, fail, postData, { timeout: timeout, dataType: dataType });
+      $.ajax(ajaxOpts).done(ok).fail(fail);
     });
 
     if (useCache) {
